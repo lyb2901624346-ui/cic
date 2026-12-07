@@ -1,0 +1,10 @@
+name = "cic-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "CIC_KV"
+id = "YOUR_KV_NAMESPACE_ID"
+
+# [triggers]
+# crons = ["*/15 * * * *"]
