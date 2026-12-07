@@ -9,10 +9,14 @@ id = "YOUR_KV_NAMESPACE_ID"
 [vars]
 LLM_PROVIDER = "deepseek"
 LLM_MODEL = "deepseek-chat"
+PUSH_SLOTS = "07:45,12:30,19:30"
 # API 密钥勿写入 vars，请用 wrangler secret put 注入：
 #   DeepSeek（默认）: wrangler secret put DS_KEY
 #   切换 Grok 时设置 LLM_PROVIDER = "grok" 并: wrangler secret put GROK_API_KEY
+#   Telegram: wrangler secret put TG_BOT_TOKEN
+#             wrangler secret put TG_CHAT_ID
+#   可选管理端: wrangler secret put ADMIN_TOKEN
 # 可选覆盖：LLM_BASE_URL
 
-# [triggers]
-# crons = ["*/15 * * * *"]
+[triggers]
+crons = ["*/15 * * * *"]

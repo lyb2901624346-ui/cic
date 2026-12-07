@@ -1,5 +1,6 @@
 import { collectAll, readQueue } from "./collector.js";
 import { summarizeItem } from "./llm.js";
+import { matchPushSlot, pushNext } from "./telegram.js";
 
 const STATE_KEY = "cic:state";
 
@@ -111,10 +112,29 @@ export default {
       return json(result);
     }
 
+    if (request.method === "POST" && url.pathname === "/push") {
+      if (!checkAdmin(request, env)) {
+        return unauthorized();
+      }
+      const result = await pushNext(env);
+      return json(result);
+    }
+
     return json({ ok: false, error: "not_found" }, 404);
   },
 
   scheduled(event, env, ctx) {
-    ctx.waitUntil(collectAll(env));
+    ctx.waitUntil(
+      (async () => {
+        await collectAll(env);
+        const hit = matchPushSlot(
+          Date.now(),
+          env.PUSH_SLOTS || "07:45,12:30,19:30",
+        );
+        if (hit) {
+          await pushNext(env, { slotKey: hit.slotKey });
+        }
+      })(),
+    );
   },
 };
