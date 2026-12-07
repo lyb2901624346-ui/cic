@@ -105,7 +105,7 @@ curl https://cic-worker.<you>.workers.dev/queue?limit=5
 | `POST` | `/collect` | Fetch all sources, dedup, enqueue. |
 | `GET` | `/queue?limit=N` | Peek at the queue (read-only, 0 KV writes). |
 | `POST` | `/summarize?index=N` | Summarize one queued item into a card. |
-| `POST` | `/push` | Summarize + deliver the next item to Telegram. |
+| `POST` | `/push` | Summarize + deliver the next item to Telegram. Supports `?id=<itemId>` to push a specific queued item. |
 
 All POST endpoints check `x-admin-token` when `ADMIN_TOKEN` is set.
 

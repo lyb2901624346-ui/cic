@@ -137,7 +137,8 @@ export default {
       if (!checkAdmin(request, env)) {
         return unauthorized();
       }
-      const result = await pushNext(env);
+      const idParam = url.searchParams.get("id");
+      const result = await pushNext(env, idParam ? { itemId: idParam } : {});
       return json(result);
     }
 

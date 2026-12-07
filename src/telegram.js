@@ -118,7 +118,7 @@ export function matchPushSlot(nowMs = Date.now(), slotsStr = "07:45,12:30,19:30"
   return null;
 }
 
-export async function pushNext(env, { slotKey = null } = {}) {
+export async function pushNext(env, { slotKey = null, itemId = null } = {}) {
   const kv = env.CIC_KV;
   if (!kv) {
     return {
@@ -149,7 +149,15 @@ export async function pushNext(env, { slotKey = null } = {}) {
     };
   }
 
-  const item = pickQueueItem(state.queue, state.lastPushedSource);
+  let item;
+  if (itemId) {
+    item = state.queue.find((q) => q.id === itemId);
+    if (!item) {
+      return { ok: false, pushed: false, reason: "item_not_found", kvWritten: false };
+    }
+  } else {
+    item = pickQueueItem(state.queue, state.lastPushedSource);
+  }
   if (!item) {
     return {
       ok: true,
@@ -160,7 +168,7 @@ export async function pushNext(env, { slotKey = null } = {}) {
   }
 
   const sum = await summarizeItem(item, env);
-  const header = `[CIC 情报] ${slotKey || "manual"}`;
+  const header = slotKey ? `[CIC 情报] ${slotKey}` : "[CIC 情报]";
   const fullText = `${header}\n${sum.text}`;
   const tgRes = await sendTelegram(fullText, env);
 
