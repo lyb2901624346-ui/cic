@@ -1,4 +1,5 @@
 import { DEFAULT_SOURCES } from "./sources.js";
+import { filterItems, DEFAULT_FILTER } from "./filter.js";
 
 const STATE_KEY = "cic:state";
 const SEEN_MAX = 500;
@@ -169,6 +170,8 @@ export async function collectAll(env) {
   }
 
   const fetched = allItems.length;
+  // Pluggable domain filter — defaults pass everything through.
+  allItems = filterItems(allItems, DEFAULT_FILTER);
   const kv = env.CIC_KV;
   if (!kv) {
     return {
