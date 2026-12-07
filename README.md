@@ -63,7 +63,7 @@ These are the interesting parts — every one of them exists because the free ti
 | **Subrequests** | 3 sources → 3 fetches. A delivery tick adds: 1 article fetch + 1 LLM call + 1 Telegram call = 6 total, out of 50. |
 | **Losing data on delivery failure** | `pushNext` sends to Telegram **first**. Only if Telegram returns `ok: true` does it remove the item from the queue, record the slot, and write KV **once**. A failed send changes nothing. |
 | **Double-posting** | Each slot is keyed `${date}#${HH:MM}` in `pushedSlots`, so a cron that fires twice inside the window is idempotent. |
-| **LLM provider outage** | If the API key is missing, the HTTP call fails, it times out, or the JSON is unparseable, `summarizeItem` returns `degraded: true` with a plain-text fallback card instead of throwing. |
+| **LLM provider outage** | If the API key is missing, the HTTP call fails, it times out, or the JSON is unparseable, `summarizeItem` returns `degraded: true` and delivers a compact `【速览】` card (title, source, link) instead of throwing. The API response still carries `degraded` and `reason` for debugging; the delivered message carries no internal state words. |
 | **Scheduling cost** | The cron runs every 15 minutes, but the LLM is only called when the current Beijing-time minute falls inside one of three slots (07:45 / 12:30 / 19:30). 96 wakeups/day → 3 LLM calls/day. |
 
 ### Quick start (3 steps)
@@ -196,7 +196,7 @@ MIT — see [LICENSE](LICENSE).
 | **子请求** | 3 个信源 = 3 次 fetch。推送那一次再加：1 次正文抓取 + 1 次大模型 + 1 次 Telegram = 共 6 次，上限 50。 |
 | **推送失败不能丢数据** | `pushNext` **先发** Telegram。只有 Telegram 返回 `ok: true` 之后，才把条目移出队列、记录档位、**写一次** KV。发送失败则什么都不改。 |
 | **重复推送** | 每个档位用 `${日期}#${HH:MM}` 做 key 存进 `pushedSlots`，cron 在窗口内多触发一次也是幂等的。 |
-| **大模型挂了** | 缺 key、HTTP 失败、超时、JSON 解析不了 —— 一律返回 `degraded: true` 和一张降级卡片，不抛异常。 |
+| **大模型挂了** | 缺 key、HTTP 失败、超时、JSON 解析不了 —— 一律返回 `degraded: true`，推送一张紧凑的 `【速览】` 卡片（标题、来源、链接），不抛异常。接口里仍保留 `degraded` 和 `reason` 供排查，但发到 Telegram 的消息不含任何内部状态字眼。 |
 | **调度成本** | cron 每 15 分钟唤醒一次，但**只有北京时间落在 07:45 / 12:30 / 19:30 三个档位窗口内**才调大模型。一天 96 次唤醒 → 3 次大模型调用。 |
 
 ### 三步部署

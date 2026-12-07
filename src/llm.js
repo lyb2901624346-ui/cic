@@ -73,8 +73,8 @@ function degradedCard(item) {
   return {
     oneLine: item.title,
     facts: [`来源: ${item.source}`, `热度: ${item.score || 0}`],
-    impact: "LLM 暂不可用，已降级为原始情报",
-    angle: `查看原文: ${item.url}`,
+    impact: "",
+    angle: "",
   };
 }
 
@@ -101,18 +101,21 @@ function normalizeCard(parsed, item) {
 }
 
 export function formatCard(item, card, degraded) {
-  const tag = degraded ? "【降级】" : "【情报卡】";
+  // 降级时用「速览」短卡：只给标题和出处，不暴露内部状态字眼
+  if (degraded) {
+    const meta = item.source === "hn" ? `HN · ${item.score || 0} 分` : item.source;
+    return [`【速览】${card.oneLine}`, meta, item.url].join("\n");
+  }
   const factLines = card.facts.map((f, i) => `${i + 1}. ${f}`).join("\n");
-  const lines = [
-    tag,
+  return [
+    "【情报卡】",
     `▎结论：${card.oneLine}`,
     `▎事实：`,
     factLines,
     `▎影响：${card.impact}`,
     `▎角度：${card.angle}`,
     `▎原文：${item.url}`,
-  ];
-  return lines.join("\n");
+  ].join("\n");
 }
 
 function finish(item, envSlice, card, degraded, reason, snippetLen, usage, start) {
