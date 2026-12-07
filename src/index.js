@@ -1,4 +1,18 @@
 import { collectAll, readQueue } from "./collector.js";
+import { summarizeItem } from "./llm.js";
+
+const STATE_KEY = "cic:state";
+
+async function loadQueueState(kv) {
+  const raw = await kv.get(STATE_KEY);
+  if (!raw) return { queue: [] };
+  try {
+    const parsed = JSON.parse(raw);
+    return { queue: Array.isArray(parsed.queue) ? parsed.queue : [] };
+  } catch {
+    return { queue: [] };
+  }
+}
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -61,6 +75,39 @@ export default {
       if (Number.isNaN(limit)) limit = 10;
       limit = Math.min(Math.max(limit, 1), 50);
       const result = await readQueue(env, limit);
+      return json(result);
+    }
+
+    if (request.method === "POST" && url.pathname === "/summarize") {
+      if (!checkAdmin(request, env)) {
+        return unauthorized();
+      }
+      const kv = env.CIC_KV;
+      if (!kv) {
+        return json({ ok: false, error: "queue_empty" }, 404);
+      }
+      const { queue } = await loadQueueState(kv);
+      if (queue.length === 0) {
+        return json({ ok: false, error: "queue_empty" }, 404);
+      }
+
+      const idParam = url.searchParams.get("id");
+      let item;
+      if (idParam) {
+        item = queue.find((q) => q.id === idParam);
+        if (!item) {
+          return json({ ok: false, error: "not_found" }, 404);
+        }
+      } else {
+        let index = parseInt(url.searchParams.get("index") ?? "0", 10);
+        if (Number.isNaN(index)) index = 0;
+        if (index < 0 || index >= queue.length) {
+          return json({ ok: false, error: "not_found" }, 404);
+        }
+        item = queue[index];
+      }
+
+      const result = await summarizeItem(item, env);
       return json(result);
     }
 
