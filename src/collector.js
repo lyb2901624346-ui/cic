@@ -1,5 +1,6 @@
 import { DEFAULT_SOURCES } from "./sources.js";
 import { filterItems, DEFAULT_FILTER } from "./filter.js";
+import { readUpToBytes } from "./http.js";
 
 const STATE_KEY = "cic:state";
 const SEEN_MAX = 500;
@@ -126,11 +127,11 @@ async function fetchSource(source) {
     throw new Error(`HTTP ${res.status}`);
   }
   if (source.type === "hn") {
-    const data = await res.json();
+    const data = JSON.parse(await readUpToBytes(res, 262144));
     const items = parseHnHits(data, fetchedAt);
     return items.slice(0, source.limit);
   }
-  const xml = await res.text();
+  const xml = await readUpToBytes(res, 131072);
   return parseFeedItems(xml, source, fetchedAt);
 }
 
@@ -159,29 +160,25 @@ export async function collectAll(env) {
   const sourceResults = [];
   let allItems = [];
 
-  const settled = await Promise.allSettled(
+  // 每个信源自己捕获异常并返回结构，绝不 throw —— 单源失败不影响其他源入队
+  const results = await Promise.all(
     DEFAULT_SOURCES.map(async (source) => {
       try {
         const items = await fetchSource(source);
-        return { source, items, ok: true };
+        return { source, items, ok: true, error: null };
       } catch (err) {
-        const e = new Error(err?.message || String(err));
-        e.source = source;
-        throw e;
+        return { source, items: [], ok: false, error: err?.message || String(err) };
       }
     }),
   );
 
-  for (const outcome of settled) {
-    if (outcome.status === "fulfilled") {
-      const { source, items, ok } = outcome.value;
-      allItems = allItems.concat(items);
-      sourceResults.push({ id: source.id, count: items.length, ok });
+  for (const r of results) {
+    if (r.ok) {
+      allItems = allItems.concat(r.items);
+      sourceResults.push({ id: r.source.id, count: r.items.length, ok: true });
     } else {
-      const reason = outcome.reason;
-      const src = reason?.source || { id: "unknown" };
-      errors.push({ id: src.id, error: reason?.message || String(reason) });
-      sourceResults.push({ id: source.id, count: 0, ok: false });
+      errors.push({ id: r.source.id, error: r.error });
+      sourceResults.push({ id: r.source.id, count: 0, ok: false });
     }
   }
 

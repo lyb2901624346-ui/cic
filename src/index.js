@@ -30,7 +30,13 @@ function timingSafeEqualStr(a, b) {
   const ba = enc.encode(String(a));
   const bb = enc.encode(String(b));
   if (ba.byteLength !== bb.byteLength) return false;
-  return crypto.subtle.timingSafeEqual(ba, bb);
+  // crypto.subtle.timingSafeEqual 是 Workers 原生扩展；本地 Node 没有，降级为常量时间 XOR
+  if (typeof crypto?.subtle?.timingSafeEqual === "function") {
+    return crypto.subtle.timingSafeEqual(ba, bb);
+  }
+  let diff = 0;
+  for (let i = 0; i < ba.byteLength; i++) diff |= ba[i] ^ bb[i];
+  return diff === 0;
 }
 
 function checkAdmin(request, env) {
@@ -56,9 +62,8 @@ async function health(request, env, url) {
       lastTs = await kv.get("health:last");
       kvWriteRead = lastTs === now;
     }
-  } else if (kvBound) {
-    lastTs = await kv.get("health:last");
   }
+  // 公开端点不读 KV：保持 0 读写，避免任何人白刷读额度
 
   return json({
     ok: true,

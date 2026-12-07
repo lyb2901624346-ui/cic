@@ -1,46 +1,6 @@
 const UA = { "User-Agent": "CIC-Bot/0.1" };
 
-// 阻止抓取私网/本机地址（SSRF 防护）
-function isSafePublicUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
-    const h = u.hostname.toLowerCase();
-    if (h === "localhost" || h.endsWith(".local")) return false;
-    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.|\[::1\])/.test(h)) return false;
-    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// 流式读取，最多 maxBytes，防止大文件把 128MB 内存撑爆
-async function readUpToBytes(res, maxBytes = 65536) {
-  if (!res.body) return (await res.text()).slice(0, maxBytes);
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    while (total < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  const merged = new Uint8Array(Math.min(total, maxBytes));
-  let offset = 0;
-  for (const c of chunks) {
-    const len = Math.min(c.byteLength, merged.byteLength - offset);
-    if (len <= 0) break;
-    merged.set(c.subarray(0, len), offset);
-    offset += len;
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(merged);
-}
+import { readUpToBytes, safeFetch } from "./http.js";
 
 const SYSTEM_PROMPT = `你是情报摘要助手。根据用户给出的标题、来源、URL 和可选正文片段，仅输出一个合法 JSON 对象，不要 markdown 或多余文字。
 格式：{"oneLine":"一句话核心结论(<=45字)","facts":["硬事实1","硬事实2"],"impact":"影响面(<=60字)","angle":"可写角度/二创切入(<=60字)"}
@@ -67,9 +27,8 @@ function buildUserPrompt(item, snippet) {
 
 export async function fetchSnippet(url) {
   if (!url) return "";
-  if (!isSafePublicUrl(url)) return "";
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: UA,
       signal: AbortSignal.timeout(3000),
     });
@@ -78,7 +37,7 @@ export async function fetchSnippet(url) {
     if (!ct.includes("text/html") && !ct.includes("text/plain") && !ct.includes("text/")) {
       return "";
     }
-    let raw = await readUpToBytes(res, 60000);
+    let raw = await readUpToBytes(res, 61440);
     const text = raw
       .replace(/<script[\s\S]*?<\/script>/gi, "")
       .replace(/<style[\s\S]*?<\/style>/gi, "")
@@ -291,6 +250,18 @@ export async function summarizeItem(item, env) {
       body?.usage ?? null,
       start,
     );
+  }
+
+  // 合法 JSON 不等于有效卡片：null / [] / {} 都要走降级，不能谎报 degraded:false
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return finish(item, envSlice, degradedCard(item), true, "parse_error", snippetLen, body?.usage ?? null, start);
+  }
+  const hasOneLine = typeof parsed.oneLine === "string" && parsed.oneLine.trim().length > 0;
+  const validFacts = Array.isArray(parsed.facts)
+    ? parsed.facts.filter((f) => typeof f === "string" && f.trim())
+    : [];
+  if (!hasOneLine || validFacts.length === 0) {
+    return finish(item, envSlice, degradedCard(item), true, "incomplete_json", snippetLen, body?.usage ?? null, start);
   }
 
   const card = normalizeCard(parsed, item);

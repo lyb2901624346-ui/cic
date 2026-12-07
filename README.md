@@ -152,6 +152,19 @@ Measured on a live deployment:
 | Subrequests | 3–6 | well under 50 |
 | Cloudflare Workers | free tier | **$0** |
 
+
+### Known limitations
+
+Being explicit about what this does *not* guarantee:
+
+**At-least-once delivery, not exactly-once.** Cloudflare KV is eventually consistent and has no compare-and-swap. Delivery is send-before-commit: an item is removed from the queue only after Telegram confirms success. But if Telegram accepts the message and the subsequent KV write fails, or if a manual `/push` overlaps a scheduled slot, a single duplicate can occur. There is no distributed lock; adding Durable Objects for a 3-pushes-per-day personal tool would cost more than the bug.
+
+**URL checks are defense-in-depth, not a hard boundary.** `src/http.js` validates protocol, blocks IP literals in private/reserved ranges, and re-checks every redirect hop (max 2). It cannot defend against DNS rebinding; that relies on the Cloudflare Workers sandbox, which already blocks egress to private networks and cloud metadata endpoints.
+
+**The feed parser is a lightweight regex splitter.** RSS/Atom bodies are capped at 128 KiB and parsed by block-splitting on `<item>`/`<entry>`. It does not implement XML namespaces, entity expansion limits beyond the byte cap, or malformed-markup recovery. That is a deliberate trade for zero dependencies and low CPU.
+
+**Cost and quota figures are measurements, not bounds.** See the table above for what was actually observed.
+
 ### License
 
 MIT — see [LICENSE](LICENSE).
@@ -218,6 +231,18 @@ MIT — see [LICENSE](LICENSE).
 | KV 写入 | 0~1 次 | 每天 < 50 |
 | 子请求 | 3~6 次 | 远低于 50 |
 | Cloudflare Workers | 免费版 | **$0** |
+
+### 已知限制
+
+明确说明这个项目**不**保证什么：
+
+**至少一次投递，不是恰好一次。** Cloudflare KV 是最终一致的，没有 CAS。投递采用「先发后写」：只有 Telegram 确认成功后才把条目移出队列。但如果 Telegram 已接收而随后的 KV 写入失败，或者手动 `/push` 与定时档位重叠，可能出现单条重复。没有分布式锁——为每天 3 次的个人工具引入 Durable Objects，成本高于这个 bug 本身。
+
+**URL 检查是纵深防御，不是硬边界。** `src/http.js` 校验协议、拦截私有/保留网段的 IP 字面量、每一跳重定向都重新校验（最多 2 跳）。它防不住 DNS Rebinding——那依赖 Cloudflare Workers 沙箱，本身已禁止出站访问私有网络和云元数据端点。
+
+**feed 解析器是轻量正则切分。** RSS/Atom 正文上限 128 KiB，按 `<item>`/`<entry>` 切块解析。不实现 XML 命名空间、不做超出字节上限的实体扩展限制、不尝试修复畸形标记。这是为「零依赖 + 低 CPU」做的刻意取舍。
+
+**成本与配额数字是实测值，不是理论上限。** 见上方表格。
 
 ### 许可证
 
