@@ -8,5 +8,21 @@
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
-  }
+  },
+  "author": "lyb2901624346-ui (https://github.com/lyb2901624346-ui)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lyb2901624346-ui/cic.git"
+  },
+  "homepage": "https://github.com/lyb2901624346-ui/cic#readme",
+  "keywords": [
+    "cloudflare-workers",
+    "serverless",
+    "rss",
+    "telegram-bot",
+    "llm",
+    "deepseek",
+    "grok"
+  ]
 }

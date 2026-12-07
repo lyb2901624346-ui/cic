@@ -239,3 +239,7 @@ src/index.js      139 lines   5 endpoints + scheduled handler
 ```
 
 Built with [Grok Build CLI](https://docs.grok.com/build) on an Android phone.
+
+---
+
+MIT License © 2026 [lyb2901624346-ui](https://github.com/lyb2901624346-ui)

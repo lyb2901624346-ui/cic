@@ -18,6 +18,8 @@ function fnv1aHex(str) {
 
 function decodeEntities(text) {
   return text
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -41,16 +43,25 @@ function tagContent(block, tagName) {
 }
 
 function linkFromBlock(block) {
+  const alt =
+    block.match(/<link\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["'][^>]*\/?>/i) ||
+    block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["'][^>]*\/?>/i);
+  if (alt) return alt[1].trim();
   const hrefMatch = block.match(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*\/?>/i);
   if (hrefMatch) return hrefMatch[1].trim();
-  const inner = tagContent(block, "link");
-  return inner || "";
+  return tagContent(block, "link") || "";
+}
+
+function normalizeDate(raw) {
+  if (!raw) return "";
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? "" : new Date(ms).toISOString();
 }
 
 function dateFromBlock(block) {
   for (const tag of ["pubDate", "published", "updated"]) {
     const v = tagContent(block, tag);
-    if (v) return v;
+    if (v) return normalizeDate(v);
   }
   return "";
 }
@@ -59,7 +70,7 @@ function parseFeedItems(xml, source, fetchedAt) {
   const text = xml.slice(0, 120000);
   const isAtom = /<entry\b/i.test(text);
   const tag = isAtom ? "entry" : "item";
-  const splitRe = new RegExp(`<${tag}\\b`, "gi");
+  const splitRe = new RegExp(`<${tag}(?=[\\s>])`, "gi");
   const parts = text.split(splitRe);
   const items = [];
   const limit = source.limit;
@@ -99,7 +110,7 @@ function parseHnHits(data, fetchedAt) {
       title: hit.title || url,
       url,
       score: hit.points || 0,
-      publishedAt: hit.created_at || "",
+      publishedAt: normalizeDate(hit.created_at || ""),
       fetchedAt,
     };
   });
@@ -130,7 +141,9 @@ async function loadState(kv) {
   }
   try {
     const parsed = JSON.parse(raw);
+    // 必须保留 telegram.js 写入的全部字段（pushedSlots / lastPushedSource / lastPush）
     return {
+      ...parsed,
       seen: Array.isArray(parsed.seen) ? parsed.seen : [],
       queue: Array.isArray(parsed.queue) ? parsed.queue : [],
       lastRun: parsed.lastRun ?? null,
@@ -152,7 +165,9 @@ export async function collectAll(env) {
         const items = await fetchSource(source);
         return { source, items, ok: true };
       } catch (err) {
-        throw { source, message: err?.message || String(err) };
+        const e = new Error(err?.message || String(err));
+        e.source = source;
+        throw e;
       }
     }),
   );
@@ -163,8 +178,9 @@ export async function collectAll(env) {
       allItems = allItems.concat(items);
       sourceResults.push({ id: source.id, count: items.length, ok });
     } else {
-      const { source, message } = outcome.reason;
-      errors.push({ id: source.id, error: message });
+      const reason = outcome.reason;
+      const src = reason?.source || { id: "unknown" };
+      errors.push({ id: src.id, error: reason?.message || String(reason) });
       sourceResults.push({ id: source.id, count: 0, ok: false });
     }
   }
@@ -214,7 +230,8 @@ export async function collectAll(env) {
 
   const seen = [...seenSet].slice(-SEEN_MAX);
   const queue = [...newItems, ...state.queue].slice(0, QUEUE_MAX);
-  const nextState = { seen, queue, lastRun };
+  // 展开 state，绝不能丢掉 pushedSlots / lastPushedSource / lastPush
+  const nextState = { ...state, seen, queue, lastRun };
 
   await kv.put(STATE_KEY, JSON.stringify(nextState));
 

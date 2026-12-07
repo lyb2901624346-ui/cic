@@ -36,7 +36,10 @@ function parseState(raw) {
 function compareItems(a, b) {
   const scoreDiff = (b.score || 0) - (a.score || 0);
   if (scoreDiff !== 0) return scoreDiff;
-  return String(b.publishedAt || "").localeCompare(String(a.publishedAt || ""));
+  // RFC 2822 与 ISO 8601 混排时字符串比较会错乱，必须解析成时间戳
+  const ta = Date.parse(a.publishedAt || "") || 0;
+  const tb = Date.parse(b.publishedAt || "") || 0;
+  return tb - ta;
 }
 
 function pickQueueItem(queue, lastPushedSource) {
@@ -61,7 +64,7 @@ export async function sendTelegram(text, env) {
           text: text.slice(0, 4000),
           disable_web_page_preview: true,
         }),
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(6000),
       },
     );
     let data;
