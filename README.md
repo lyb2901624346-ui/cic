@@ -2,6 +2,10 @@
 
 **A zero-dependency serverless intelligence engine that fits an entire collection → dedup → LLM summary → scheduled Telegram delivery pipeline into the Cloudflare Workers Free Tier.**
 
+> **Self-hosted / BYOK.** CIC is a self-hosted, bring-your-own-key project. Each operator deploys CIC with their own Cloudflare account, KV namespace, LLM API credentials and Telegram bot. The maintainers do not provide shared API credits, a public hosted backend, or subsidized usage. Third-party costs and quotas are the responsibility of the respective account holder. Cost figures in this document are estimates or observations under specific configurations, not guaranteed prices or spending caps. Please set your own budget and usage limits in each provider console.
+
+> **自托管 / BYOK（自带密钥）。** CIC 是自托管、使用自有 API 密钥的开源项目。每个部署者须使用自己的 Cloudflare 账户、KV 命名空间、模型 API 密钥及 Telegram 机器人。项目维护者不提供共享 API 额度、免费公共后端或代付服务。运行费用和第三方服务额度由相应账户持有人承担。文档中的费用为特定配置下的估算或实测，不是固定价格或费用上限。请在自己的账户中设置预算和使用限制。
+
 [English](#english) · [中文](#中文)
 
 ---
@@ -82,7 +86,7 @@ cp wrangler.toml.example wrangler.toml
 npx wrangler secret put DS_KEY        # or GROK_API_KEY
 npx wrangler secret put TG_BOT_TOKEN
 npx wrangler secret put TG_CHAT_ID
-npx wrangler secret put ADMIN_TOKEN   # optional but recommended
+npx wrangler secret put ADMIN_TOKEN   # REQUIRED for the HTTP admin endpoints
 npx wrangler deploy
 ```
 
@@ -117,7 +121,7 @@ All POST endpoints check `x-admin-token` when `ADMIN_TOKEN` is set.
 | `GROK_API_KEY` | secret | — | xAI API key |
 | `TG_BOT_TOKEN` | secret | — | from @BotFather |
 | `TG_CHAT_ID` | secret | — | send your bot a `/start` first |
-| `ADMIN_TOKEN` | secret | — | protects the write endpoints |
+| `ADMIN_TOKEN` | secret | — | Required for /collect, /queue, /summarize, /push and /health?kv=1. Without it these endpoints return 401. Use a 32-byte random string. |
 
 ### Adding your own sources
 
@@ -164,6 +168,10 @@ Being explicit about what this does *not* guarantee:
 **The feed parser is a lightweight regex splitter.** RSS/Atom bodies are capped at 128 KiB and parsed by block-splitting on `<item>`/`<entry>`. It does not implement XML namespaces, entity expansion limits beyond the byte cap, or malformed-markup recovery. That is a deliberate trade for zero dependencies and low CPU.
 
 **Cost and quota figures are measurements, not bounds.** See the table above for what was actually observed.
+
+**Soft LLM budget cap, not a hard limit.** `DAILY_LLM_CALL_LIMIT` (default 10) and `MONTHLY_LLM_CALL_LIMIT` (default 310) reserve a count in KV *before* each model call, in UTC buckets, and are not refunded on timeout or error. Because Workers KV is eventually consistent without compare-and-swap, concurrent requests can slightly exceed the cap. Always configure a hard spend limit in your LLM provider dashboard as well.
+
+**Public endpoint exposure.** If you deploy Cron-only, set `workers_dev = false` and `preview_urls = false` in your `wrangler.toml` so no public URL is created. Note that app-level 401 does not prevent Cloudflare from counting Worker invocations, and is not a DDoS defence.
 
 ### License
 
@@ -243,6 +251,10 @@ MIT — see [LICENSE](LICENSE).
 **feed 解析器是轻量正则切分。** RSS/Atom 正文上限 128 KiB，按 `<item>`/`<entry>` 切块解析。不实现 XML 命名空间、不做超出字节上限的实体扩展限制、不尝试修复畸形标记。这是为「零依赖 + 低 CPU」做的刻意取舍。
 
 **成本与配额数字是实测值，不是理论上限。** 见上方表格。
+
+**大模型预算是软上限，不是硬上限。** `DAILY_LLM_CALL_LIMIT`（默认 10）和 `MONTHLY_LLM_CALL_LIMIT`（默认 310）会在每次调用模型**之前**按 UTC 时间桶预占一次计数，超时或报错不退还。由于 Cloudflare Workers KV 是最终一致的、没有 CAS，并发请求可能略微超出上限。请务必同时在 DeepSeek / xAI 控制台设置消费硬上限。
+
+**公网入口。** 如果只想跑纯定时模式，在 `wrangler.toml` 里设 `workers_dev = false` 和 `preview_urls = false`，就不会生成公开 URL。注意应用层返回 401 并不能阻止 Cloudflare 计入 Worker 调用次数，也不构成 DDoS 防护。
 
 ### 许可证
 

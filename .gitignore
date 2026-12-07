@@ -4,3 +4,6 @@ node_modules/
 wrangler.toml
 .DS_Store
 *.log
+.env
+.env.*
+.dev.vars.*

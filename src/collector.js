@@ -225,8 +225,16 @@ export async function collectAll(env) {
     };
   }
 
-  const seen = [...seenSet].slice(-SEEN_MAX);
-  const queue = [...newItems, ...state.queue].slice(0, QUEUE_MAX);
+  const seenArr = [...seenSet];
+  if (seenArr.length > SEEN_MAX) {
+    console.warn(`[CIC] seen truncated ${seenArr.length} -> ${SEEN_MAX}`);
+  }
+  const seen = seenArr.slice(-SEEN_MAX);
+  const mergedQueue = [...newItems, ...state.queue];
+  if (mergedQueue.length > QUEUE_MAX) {
+    console.warn(`[CIC] queue truncated ${mergedQueue.length} -> ${QUEUE_MAX}`);
+  }
+  const queue = mergedQueue.slice(0, QUEUE_MAX);
   // 展开 state，绝不能丢掉 pushedSlots / lastPushedSource / lastPush
   const nextState = { ...state, seen, queue, lastRun };
 

@@ -7,6 +7,10 @@ binding = "CIC_KV"
 id = "YOUR_KV_NAMESPACE_ID"
 
 [vars]
+LLM_ENABLED = "true"
+LLM_MAX_TOKENS = "500"
+DAILY_LLM_CALL_LIMIT = "10"
+MONTHLY_LLM_CALL_LIMIT = "310"
 LLM_PROVIDER = "deepseek"
 # LLM_MODEL = ""   # 可选覆盖；留空则 deepseek 用 deepseek-chat，grok 用 grok-3-mini
 PUSH_SLOTS = "07:45,12:30,19:30"
