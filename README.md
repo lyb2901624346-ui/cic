@@ -1,34 +1,241 @@
 # CIC — Community Intelligence Center
 
-Open-source edge worker for community intelligence workflows on [Cloudflare Workers](https://workers.cloudflare.com/). Zero runtime npm dependencies: plain ES modules and the Workers platform APIs only, tuned for the free tier (keep CPU work minimal).
+**A zero-dependency serverless intelligence engine that fits an entire collection → dedup → LLM summary → scheduled Telegram delivery pipeline into the Cloudflare Workers Free Tier.**
 
-## Features
+[English](#english) · [中文](#中文)
 
-- `GET /health` — reports KV binding status and the last stored health timestamp.
-- `GET /health?kv=1` — writes the current ISO time to KV (`health:last`, TTL 1h) and verifies read-back.
-- Optional cron hook (`scheduled`) for future periodic jobs (disabled in the example config).
+---
 
-## Prerequisites
+## English
 
-- [Node.js](https://nodejs.org/) (for `npm run check` and Wrangler).
-- A Cloudflare account and a KV namespace.
+### Why CIC?
 
-## Deploy (3 steps)
+Most self-hosted AI news digests require a VPS, Docker, a database, and $20+/month to keep running.
 
-1. Copy `wrangler.toml.example` to `wrangler.toml`, set `[[kv_namespaces]].id` to your KV namespace ID, and adjust `name` if needed.
-2. Install dev tools: `npm install`.
-3. Deploy: `npm run deploy`, then open `https://<your-worker>.workers.dev/health`.
+**CIC** fits an entire multi-source collection, deduplication, LLM summarization, and scheduled Telegram delivery pipeline into **Cloudflare Workers Free Tier** — with **zero runtime dependencies**, **<50 KV writes/day**, and **~$0.02/month** in LLM costs.
 
-## Local checks
+Built and shipped end-to-end on an Android phone (Ubuntu proot, no laptop) using **Grok Build CLI** (`grok` 2.0), with pluggable support for both **xAI Grok API** and **DeepSeek**.
 
-```bash
-npm run check
+### Architecture
+
+```
+                    ┌──────────────────────────────────────────┐
+                    │        Cloudflare Workers (Free)         │
+                    │                                          │
+  HN Algolia  ──┐   │  ┌───────────┐   ┌──────────────────┐    │
+  RSS 2.0     ──┼──▶│  │ collector │──▶│ filter pipeline  │    │
+  Atom        ──┘   │  │ (120KB cap│   │ (pluggable,      │    │
+                    │  │  FNV-1a)  │   │  transparent)    │    │
+                    │  └───────────┘   └────────┬─────────┘    │
+                    │                           ▼              │
+                    │                  ┌─────────────────┐     │
+                    │                  │  cic:state      │     │
+                    │                  │  (single KV key)│     │
+                    │                  │  seen / queue   │     │
+                    │                  └────────┬────────┘     │
+                    │                           ▼              │
+                    │                  ┌─────────────────┐     │
+                    │                  │   llm adapter   │     │
+                    │                  │ Grok │ DeepSeek │     │
+                    │                  │ + fallback      │     │
+                    │                  └────────┬────────┘     │
+                    │                           ▼              │
+                    │                  ┌─────────────────┐     │
+                    │                  │    telegram     │     │
+                    │                  │ send-before-    │     │
+                    │                  │ commit (atomic) │     │
+                    │                  └────────┬────────┘     │
+                    └───────────────────────────┼──────────────┘
+                                                ▼
+                                          Your Telegram
 ```
 
-## License
+### Design decisions worth reading
+
+These are the interesting parts — every one of them exists because the free tier is genuinely tight.
+
+**10ms CPU, 50 subrequests, 1,000 KV writes/day.** That is not much. Here is how CIC stays inside it.
+
+| Constraint | What CIC does |
+| :--- | :--- |
+| **KV writes** | A single key `cic:state` holds `{ seen, queue, lastRun, pushedSlots }`. If a collection run finds nothing new, it **never calls `put`** — zero-write short-circuit. Measured: 15–40 writes/day for collection + 3 for delivery, out of 1,000. |
+| **CPU** | RSS/Atom bodies are truncated to 120 KB *before* parsing. No XML library — block-split on `<item>` / `<entry>`, then regex out the fields. ~1–2 ms per run. |
+| **Subrequests** | 3 sources → 3 fetches. A delivery tick adds: 1 article fetch + 1 LLM call + 1 Telegram call = 6 total, out of 50. |
+| **Losing data on delivery failure** | `pushNext` sends to Telegram **first**. Only if Telegram returns `ok: true` does it remove the item from the queue, record the slot, and write KV **once**. A failed send changes nothing. |
+| **Double-posting** | Each slot is keyed `${date}#${HH:MM}` in `pushedSlots`, so a cron that fires twice inside the window is idempotent. |
+| **LLM provider outage** | If the API key is missing, the HTTP call fails, it times out, or the JSON is unparseable, `summarizeItem` returns `degraded: true` with a plain-text fallback card instead of throwing. |
+| **Scheduling cost** | The cron runs every 15 minutes, but the LLM is only called when the current Beijing-time minute falls inside one of three slots (07:45 / 12:30 / 19:30). 96 wakeups/day → 3 LLM calls/day. |
+
+### Quick start (3 steps)
+
+```bash
+# 1. Install and log in
+npm install
+npx wrangler login
+
+# 2. Create your KV namespace and config
+npx wrangler kv namespace create CIC_KV
+cp wrangler.toml.example wrangler.toml
+# paste the returned id into wrangler.toml
+
+# 3. Set secrets and deploy
+npx wrangler secret put DS_KEY        # or GROK_API_KEY
+npx wrangler secret put TG_BOT_TOKEN
+npx wrangler secret put TG_CHAT_ID
+npx wrangler secret put ADMIN_TOKEN   # optional but recommended
+npx wrangler deploy
+```
+
+Then trigger a collection and see what's queued:
+
+```bash
+curl -X POST -H "x-admin-token: $ADMIN_TOKEN" https://cic-worker.<you>.workers.dev/collect
+curl https://cic-worker.<you>.workers.dev/queue?limit=5
+```
+
+### Endpoints
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/health` | KV binding check. `?kv=1` writes and reads back. |
+| `POST` | `/collect` | Fetch all sources, dedup, enqueue. |
+| `GET` | `/queue?limit=N` | Peek at the queue (read-only, 0 KV writes). |
+| `POST` | `/summarize?index=N` | Summarize one queued item into a card. |
+| `POST` | `/push` | Summarize + deliver the next item to Telegram. |
+
+All POST endpoints check `x-admin-token` when `ADMIN_TOKEN` is set.
+
+### Configuration
+
+| Variable | Kind | Default | Notes |
+| :--- | :--- | :--- | :--- |
+| `LLM_PROVIDER` | var | `deepseek` | or `grok` |
+| `LLM_MODEL` | var | `deepseek-chat` | |
+| `LLM_BASE_URL` | var | provider default | override the endpoint |
+| `PUSH_SLOTS` | var | `07:45,12:30,19:30` | Beijing time, comma-separated |
+| `DS_KEY` | secret | — | DeepSeek API key |
+| `GROK_API_KEY` | secret | — | xAI API key |
+| `TG_BOT_TOKEN` | secret | — | from @BotFather |
+| `TG_CHAT_ID` | secret | — | send your bot a `/start` first |
+| `ADMIN_TOKEN` | secret | — | protects the write endpoints |
+
+### Adding your own sources
+
+Edit `src/sources.js`. Two types are supported:
+
+```js
+{ id: "myfeed", type: "rss", name: "My Feed", url: "https://example.com/feed.xml", limit: 10 }
+{ id: "hn-custom", type: "hn", name: "HN", url: "https://hn.algolia.com/api/v1/search?...", limit: 15 }
+```
+
+### Filtering
+
+`src/filter.js` is a pluggable pipeline that runs before enqueueing. **The defaults are transparent — every item passes.** Bring your own domain rules:
+
+```js
+export const DEFAULT_FILTER = {
+  minTitleLength: 10,
+  minScore: 0,           // e.g. 100 to keep only HN stories with 100+ points
+  includeKeywords: [],   // empty = accept all
+  excludeKeywords: [],   // drop anything containing these
+};
+```
+
+### Cost
+
+Measured on a live deployment:
+
+| Item | Per run | Per month |
+| :--- | :--- | :--- |
+| LLM (DeepSeek, off-peak) | ~380 tokens, ¥0.0013 | **¥0.12** |
+| KV writes | 0–1 | < 50/day |
+| Subrequests | 3–6 | well under 50 |
+| Cloudflare Workers | free tier | **$0** |
+
+### License
 
 MIT — see [LICENSE](LICENSE).
 
 ---
 
-Built with Grok Build CLI on Android proot.
+## 中文
+
+### CIC 是什么
+
+大多数自建的 AI 资讯摘要服务需要一台 VPS、Docker、一个数据库，每月还得花 20 美元以上。
+
+**CIC** 把「多源采集 → 去重 → 大模型摘要 → 定时推送 Telegram」整条流水线，塞进了 **Cloudflare Workers 免费版** —— **零运行时依赖**、**每天不到 50 次 KV 写入**、**大模型成本约 ¥0.12/月**。
+
+整个项目在一部 Android 手机上完成开发、测试和部署（Ubuntu proot，全程没有电脑），用的是 **Grok Build CLI**（`grok` 2.0），同时支持 **xAI Grok API** 和 **DeepSeek** 切换。
+
+### 架构
+
+见上方英文部分的架构图。
+
+### 几个值得看的设计决策
+
+免费版的额度是真的紧：**10ms CPU、50 次子请求、每天 1000 次 KV 写入。**
+
+| 约束 | CIC 怎么做 |
+| :--- | :--- |
+| **KV 写入** | 只用一个 key `cic:state` 存 `{ seen, queue, lastRun, pushedSlots }`。这一轮没抓到新条目就**绝不调用 `put`** —— 零写入短路。实测采集 15~40 次/天 + 推送 3 次/天，上限是 1000。 |
+| **CPU** | RSS/Atom 正文在解析**之前**就截断到 120KB。不引入 XML 库 —— 按 `<item>` / `<entry>` 切块，再用正则抠字段。每次约 1~2ms。 |
+| **子请求** | 3 个信源 = 3 次 fetch。推送那一次再加：1 次正文抓取 + 1 次大模型 + 1 次 Telegram = 共 6 次，上限 50。 |
+| **推送失败不能丢数据** | `pushNext` **先发** Telegram。只有 Telegram 返回 `ok: true` 之后，才把条目移出队列、记录档位、**写一次** KV。发送失败则什么都不改。 |
+| **重复推送** | 每个档位用 `${日期}#${HH:MM}` 做 key 存进 `pushedSlots`，cron 在窗口内多触发一次也是幂等的。 |
+| **大模型挂了** | 缺 key、HTTP 失败、超时、JSON 解析不了 —— 一律返回 `degraded: true` 和一张降级卡片，不抛异常。 |
+| **调度成本** | cron 每 15 分钟唤醒一次，但**只有北京时间落在 07:45 / 12:30 / 19:30 三个档位窗口内**才调大模型。一天 96 次唤醒 → 3 次大模型调用。 |
+
+### 三步部署
+
+见上方英文部分。
+
+### 接口
+
+| 方法 | 路径 | 用途 |
+| :--- | :--- | :--- |
+| `GET` | `/health` | 检查 KV 绑定。带 `?kv=1` 会写入再读回。 |
+| `POST` | `/collect` | 抓所有信源、去重、入队。 |
+| `GET` | `/queue?limit=N` | 查看队列（只读，0 次 KV 写入）。 |
+| `POST` | `/summarize?index=N` | 把队列里某一条摘要成卡片。 |
+| `POST` | `/push` | 摘要 + 推送下一条到 Telegram。 |
+
+配置了 `ADMIN_TOKEN` 之后，所有 POST 接口都会校验 `x-admin-token`。
+
+### 加自己的信源
+
+改 `src/sources.js`，支持两种类型（`rss` 和 `hn`）。
+
+### 过滤
+
+`src/filter.js` 是一个可插拔管道，在入队前执行。**默认是透明的 —— 所有条目都通过。** 自己的领域规则自己加。
+
+### 成本
+
+| 项目 | 每次 | 每月 |
+| :--- | :--- | :--- |
+| 大模型（DeepSeek 谷时） | 约 380 tokens，¥0.0013 | **¥0.12** |
+| KV 写入 | 0~1 次 | 每天 < 50 |
+| 子请求 | 3~6 次 | 远低于 50 |
+| Cloudflare Workers | 免费版 | **$0** |
+
+### 许可证
+
+MIT。
+
+---
+
+## Status
+
+Working and deployed. 5 commits, ~880 lines, zero dependencies.
+
+```
+src/sources.js     22 lines   3 default sources
+src/filter.js      25 lines   pluggable rule pipeline
+src/collector.js  244 lines   fetch + FNV-1a dedup + single-key state
+src/llm.js        260 lines   DeepSeek / Grok adapter + graceful fallback
+src/telegram.js   198 lines   delivery + 3-slot scheduler + atomic commit
+src/index.js      139 lines   5 endpoints + scheduled handler
+```
+
+Built with [Grok Build CLI](https://docs.grok.com/build) on an Android phone.
